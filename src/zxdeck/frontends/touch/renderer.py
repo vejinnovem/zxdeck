@@ -325,6 +325,10 @@ class TouchRenderer:
             self._button(draw, rect, letter, accent=CYAN)
             targets.append(HitTarget(f"jump:{letter}", rect))
 
+        random_rect = (122, 212, 238, 252)
+        self._button(draw, random_rect, "RANDOM", accent=GREEN)
+        targets.append(HitTarget("random", random_rect))
+
         back_rect = (0, 276, 240, 320)
         self._button(draw, back_rect, "BACK", accent=YELLOW, squared=True)
         targets.append(HitTarget("back", back_rect))

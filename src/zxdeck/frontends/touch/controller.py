@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import random
 from typing import Sequence
 
 from zxdeck.audio import AudioDevice
@@ -177,6 +178,12 @@ class TouchUIController:
 
     def _handle_letters(self, action: str) -> None:
         if action == "back": self.screen = Screen.SEARCH; return
+        if action == "random":
+            if self.files:
+                # Select from the whole indexed library, not the text filter.
+                self.search_query = ""
+                self._open_file(random.randrange(len(self.files)))
+            return
         if not action.startswith("jump:"): return
         initial = action.split(":", 1)[1].upper()
         if initial not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ#": return
