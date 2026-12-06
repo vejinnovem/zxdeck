@@ -358,7 +358,7 @@ class TouchUIController(DeviceTouchUIController):
                 len(self.tape_segments) - 1,
                 max(0, current + direction),
             )
-            if target != current:
+            if target != current or action == "rewind":
                 self._select_segment(target)
             elif self.state.transport is TransportState.PLAYING:
                 # A transport navigation press always behaves like a physical
