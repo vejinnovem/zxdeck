@@ -67,8 +67,9 @@ def count_pcm_samples(
         elif isinstance(event, GeneralizedData):
             add_tstates(event.duration_tstates())
         elif isinstance(event, Pause):
-            fraction = 0
-            total += round(event.milliseconds * sample_rate / 1000)
+            if event.milliseconds:
+                fraction = 0
+                total += round(event.milliseconds * sample_rate / 1000)
         elif isinstance(event, DirectRecording):
             if not 1 <= event.used_bits_last_byte <= 8:
                 raise ValueError("invalid direct-recording used-bit count")
@@ -115,6 +116,7 @@ def write_pcm(
     low_value = 32
     high_value = 224
     current_phase: str | None = None
+    last_signal_level: bool | None = None
 
     def refresh_signal_levels() -> None:
         nonlocal low_value, high_value
@@ -154,19 +156,10 @@ def write_pcm(
         if phase_progress is not None:
             phase_progress(total, current_phase)
 
-    def append_constant(value: int, count: int) -> None:
-        nonlocal total
-        while count:
-            room = chunk_size - len(buffer)
-            take = min(count, room)
-            buffer.extend(bytes((value,)) * take)
-            count -= take
-            total += take
-            if len(buffer) >= chunk_size:
-                flush()
-
     def append_signal(is_high: bool, count: int) -> None:
-        nonlocal total
+        nonlocal total, last_signal_level
+        if count:
+            last_signal_level = is_high
         while count:
             room = chunk_size - len(buffer)
             take = min(count, room)
@@ -247,9 +240,19 @@ def write_pcm(
                         return total
                     write_symbol(*event.alphabet[symbol])
         elif isinstance(event, Pause):
+            if not event.milliseconds:
+                continue
             set_phase("pause")
             fraction = 0
-            append_constant(128, round(event.milliseconds * sample_rate / 1000))
+            count = round(event.milliseconds * sample_rate / 1000)
+            first = min(count, (sample_rate + 999) // 1000)
+            # TZX requires an opposite-level pulse for at least 1 ms,
+            # then a low signal for the remainder of the pause.
+            # Direct recordings retain their last sample level, unlike
+            # ordinary pulses, so use the last actual signal level.
+            first_level = not last_signal_level if last_signal_level is not None else level
+            append_signal(first_level, first)
+            append_signal(False, count - first)
             level = False
         elif isinstance(event, DirectRecording):
             set_phase("data")

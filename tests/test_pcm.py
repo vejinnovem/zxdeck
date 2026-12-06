@@ -4,13 +4,48 @@ from io import BytesIO
 import unittest
 
 from zxdeck.audio.pcm import count_pcm_samples, write_pcm
-from zxdeck.tape.pulses import EncodedData, Pause, Pulse, PulseRun, ZX_CLOCK_HZ
+from zxdeck.tape.pulses import DirectRecording, EncodedData, Pause, Pulse, PulseRun, ZX_CLOCK_HZ
 
 
 class PcmTests(unittest.TestCase):
     def test_count_pcm_samples_matches_simple_timing(self) -> None:
         events = (PulseRun(3500, 2), Pause(1000))
         self.assertEqual(1002, count_pcm_samples(events, sample_rate=1000))
+
+    def test_pause_follows_low_pulse_with_high_then_low(self) -> None:
+        output = BytesIO()
+        events = (Pulse(3500), Pause(3), Pulse(3500))
+        count = write_pcm(events, output, sample_rate=1000)
+        self.assertEqual(bytes([32, 224, 32, 32, 32]), output.getvalue())
+        self.assertEqual(count_pcm_samples(events, sample_rate=1000), count)
+
+    def test_pause_follows_high_pulse_with_low(self) -> None:
+        output = BytesIO()
+        write_pcm((PulseRun(3500, 2), Pause(3)), output, sample_rate=1000)
+        self.assertEqual(bytes([32, 224, 32, 32, 32]), output.getvalue())
+
+    def test_pause_after_direct_recording_uses_opposite_level(self) -> None:
+        output = BytesIO()
+        write_pcm((DirectRecording(3500, b"\x00", 1), Pause(2)), output,
+                  sample_rate=1000)
+        self.assertEqual(bytes([32, 224, 32]), output.getvalue())
+
+    def test_pause_at_44100_preserves_total_and_level_scaling(self) -> None:
+        output = BytesIO()
+        events = (Pulse(3500), Pause(2190))
+        count = write_pcm(events, output, sample_rate=44100, level_percent=25)
+        self.assertEqual(count_pcm_samples(events, sample_rate=44100), count)
+        self.assertEqual(bytes([152]) * 45, output.getvalue()[44:89])
+        self.assertEqual(bytes([104]) * (count - 89), output.getvalue()[89:])
+
+    def test_zero_pause_preserves_level_and_fraction(self) -> None:
+        events = (Pulse(1800), Pause(0), Pulse(1800), Pulse(3500))
+        output = BytesIO()
+        reference = BytesIO()
+        write_pcm(events, output, sample_rate=1000)
+        write_pcm((events[0], *events[2:]), reference, sample_rate=1000)
+        self.assertEqual(reference.getvalue(), output.getvalue())
+        self.assertEqual(2, count_pcm_samples(events, sample_rate=1000))
 
     def test_output_level_scales_signal_around_u8_silence(self) -> None:
         full = BytesIO()
