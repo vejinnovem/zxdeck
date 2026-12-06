@@ -10,6 +10,27 @@ from zxdeck.tape import inspect_tape_segments, selected_event_index
 
 
 class SegmentNavigationUITests(unittest.TestCase):
+    def test_rewind_inside_first_segment_resets_position(self) -> None:
+        for suffix, image in (
+            (".tap", b"\x02\x00\x00\x00"),
+            (".tzx", b"ZXTape!\x1a\x01\x14\x10\xe8\x03\x02\x00\x00\x00"),
+        ):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / ("game" + suffix)
+                path.write_bytes(image)
+                controller = TouchUIController((path.name,), file_paths=(path,))
+                controller.handle_action("files")
+                controller.handle_action("open:0")
+                controller.state = controller.state.next_revision(
+                    position_seconds=3.0, transport=TransportState.PLAYING
+                )
+                controller.handle_action("rewind")
+                self.assertEqual(0.0, controller.state.position_seconds)
+                self.assertEqual(TransportState.STOPPED, controller.state.transport)
+                self.assertEqual(0, selected_event_index(path))
+                controller.handle_action("play")
+                self.assertEqual(0.0, controller.state.position_seconds)
+
     def test_forward_rewind_and_play_select_tape_blocks(self) -> None:
         header = (
             b"\x00\x00"
