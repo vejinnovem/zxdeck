@@ -7,6 +7,8 @@ from typing import BinaryIO
 
 from zxdeck.tape.pulses import (
     DirectRecording,
+    GeneralizedData,
+    SignalLevel,
     EncodedData,
     Pause,
     Pulse,
@@ -62,6 +64,8 @@ def count_pcm_samples(
                     + ones * event.one_tstates
                 )
             )
+        elif isinstance(event, GeneralizedData):
+            add_tstates(event.duration_tstates())
         elif isinstance(event, Pause):
             fraction = 0
             total += round(event.milliseconds * sample_rate / 1000)
@@ -172,6 +176,20 @@ def write_pcm(
             if len(buffer) >= chunk_size:
                 flush()
 
+    def write_symbol(polarity: int, pulses: tuple[int, ...]) -> None:
+        nonlocal level
+        # The existing generator stores the level of the *next* pulse,
+        # not the last emitted pulse. TZX flags refer to the latter.
+        if polarity == 1:
+            level = not level
+        elif polarity == 2:
+            level = False
+        elif polarity == 3:
+            level = True
+        for duration in pulses:
+            append_signal(level, samples_for_tstates(duration))
+            level = not level
+
     refresh_signal_levels()
 
     for event in events:
@@ -206,6 +224,25 @@ def write_pcm(
                     for _ in range(2):
                         append_signal(level, samples_for_tstates(duration))
                         level = not level
+        elif isinstance(event, SignalLevel):
+            # Explicit level applies to the next emitted sample.
+            level = event.high
+        elif isinstance(event, GeneralizedData):
+            if event.pilot:
+                set_phase("pilot")
+                for polarity, pulses, repetitions in event.pilot:
+                    for index in range(repetitions):
+                        if index % 256 == 0 and cancelled():
+                            flush()
+                            return total
+                        write_symbol(polarity, pulses)
+            if event.symbol_count:
+                set_phase("data")
+                for index, symbol in enumerate(event.data_symbols()):
+                    if index % 256 == 0 and cancelled():
+                        flush()
+                        return total
+                    write_symbol(*event.alphabet[symbol])
         elif isinstance(event, Pause):
             set_phase("pause")
             fraction = 0

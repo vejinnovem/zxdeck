@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .pulses import (
     DirectRecording,
+    GeneralizedData,
     EncodedData,
     Pause,
     Pulse,
@@ -97,7 +98,7 @@ def inspect_tape_segments(path: str | Path) -> tuple[TapeSegment, ...]:
 
 def _starts_segment(events: tuple[TapeEvent, ...], index: int) -> bool:
     event = events[index]
-    if isinstance(event, PulseRun):
+    if isinstance(event, (PulseRun, GeneralizedData)):
         return True
     if isinstance(event, (EncodedData, DirectRecording)):
         return index == 0 or not isinstance(events[index - 1], (Pulse, PulseRun))
@@ -134,6 +135,8 @@ def _segment_label(
         return f"DATA BLOCK {number}", None, False
     if isinstance(data_event, DirectRecording):
         return f"DIRECT BLOCK {number}", None, False
+    if isinstance(first_event, GeneralizedData):
+        return f"GENERALIZED BLOCK {number}", None, False
     if isinstance(first_event, PulseRun):
         return f"PILOT {number}", None, False
     return f"SEGMENT {number}", None, False
@@ -168,6 +171,8 @@ def _event_duration_seconds(event: TapeEvent) -> float:
             zeros * event.zero_tstates + ones * event.one_tstates
         )
         return tstates / ZX_CLOCK_HZ
+    if isinstance(event, GeneralizedData):
+        return event.duration_tstates() / ZX_CLOCK_HZ
     if isinstance(event, Pause):
         return event.milliseconds / 1000.0
     if isinstance(event, DirectRecording):
