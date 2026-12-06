@@ -117,6 +117,7 @@ def write_pcm(
     high_value = 224
     current_phase: str | None = None
     last_signal_level: bool | None = None
+    after_pause = False
 
     def refresh_signal_levels() -> None:
         nonlocal low_value, high_value
@@ -192,6 +193,7 @@ def write_pcm(
         if event_progress is not None:
             event_progress(index, total)
         if isinstance(event, (Pulse, PulseRun)):
+            after_pause = False
             set_phase("pilot")
             count = event.count if isinstance(event, PulseRun) else 1
             for pulse_index in range(count):
@@ -200,6 +202,7 @@ def write_pcm(
                 append_signal(level, samples_for_tstates(event.tstates))
                 level = not level
         elif isinstance(event, EncodedData):
+            after_pause = False
             set_phase("data")
             if not 1 <= event.used_bits_last_byte <= 8:
                 raise ValueError("invalid encoded-data used-bit count")
@@ -223,7 +226,13 @@ def write_pcm(
         elif isinstance(event, SignalLevel):
             # Explicit level applies to the next emitted sample.
             level = event.high
+            after_pause = False
         elif isinstance(event, GeneralizedData):
+            # A pause resets the ordinary-pulse start to low. Generalized
+            # symbols instead define polarity relative to the preceding level.
+            if after_pause and last_signal_level is not None:
+                level = not last_signal_level
+            after_pause = False
             if event.pilot:
                 set_phase("pilot")
                 for polarity, pulses, repetitions in event.pilot:
@@ -254,7 +263,9 @@ def write_pcm(
             append_signal(first_level, first)
             append_signal(False, count - first)
             level = False
+            after_pause = True
         elif isinstance(event, DirectRecording):
+            after_pause = False
             set_phase("data")
             if not 1 <= event.used_bits_last_byte <= 8:
                 raise ValueError("invalid direct-recording used-bit count")
