@@ -10,6 +10,32 @@ from zxdeck.tape import inspect_tape_segments, selected_event_index
 
 
 class SegmentNavigationUITests(unittest.TestCase):
+    def test_random_opens_tape_from_entire_library_without_playing(self) -> None:
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            paths = tuple(Path(directory) / name for name in ("A.tap", "Z.tzx"))
+            paths[0].write_bytes(b"\x02\x00\x00\x00")
+            paths[1].write_bytes(b"ZXTape!\x1a\x01\x14\x10\xe8\x03\x02\x00\x00\x00")
+            controller = TouchUIController(tuple(p.name for p in paths), file_paths=paths)
+            controller.search_query = "A.tap"
+            controller.screen = Screen.LETTERS
+            with patch("zxdeck.frontends.touch.controller.random.randrange", return_value=1) as choose:
+                controller.handle_action("random")
+            choose.assert_called_once_with(2)
+            self.assertEqual(Screen.HOME, controller.screen)
+            self.assertEqual(paths[1], controller.selected_tape_path)
+            self.assertEqual("Z.tzx", controller.state.tape_name)
+            self.assertEqual("", controller.search_query)
+            self.assertEqual(0.0, controller.state.position_seconds)
+            self.assertEqual(TransportState.STOPPED, controller.state.transport)
+            self.assertEqual(1, controller.state.segment_count)
+
+    def test_random_with_empty_library_is_safe(self) -> None:
+        controller = TouchUIController(())
+        controller.screen = Screen.LETTERS
+        controller.handle_action("random")
+        self.assertEqual(Screen.LETTERS, controller.screen)
+
     def test_rewind_inside_first_segment_resets_position(self) -> None:
         for suffix, image in (
             (".tap", b"\x02\x00\x00\x00"),

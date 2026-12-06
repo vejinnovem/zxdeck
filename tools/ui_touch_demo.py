@@ -344,7 +344,7 @@ def main() -> int:
             else:
                 controller.state = controller.state.next_revision(tape_status=None)
                 player.play(tape_path)
-        elif action in {"stop", "rewind", "new", "record"} or controller.state.transport is not previous_transport and controller.state.transport is not TransportState.PLAYING:
+        elif action in {"stop", "rewind", "new", "record", "random"} or controller.state.transport is not previous_transport and controller.state.transport is not TransportState.PLAYING:
             player.stop()
             playback_phase = None
         audio_changed = controller.selected_playback_device != previous_playback_device or controller.selected_capture_device != previous_capture_device or controller.output_level != previous_output_level

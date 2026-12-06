@@ -68,6 +68,7 @@ class TouchRendererTests(unittest.TestCase):
         self.assertEqual("apply-search", search.action_at(200, 290))
         self.assertEqual("jump:A", letters.action_at(20, 55))
         self.assertEqual("jump:#", letters.action_at(100, 230))
+        self.assertEqual("random", letters.action_at(180, 230))
         self.assertEqual("back", letters.action_at(120, 295))
 
     def test_long_tape_title_can_scroll_while_short_title_stays_centered(self) -> None:
