@@ -90,6 +90,7 @@ def write_pcm(
     level_percent: LevelSource = 100,
     progress: Callable[[int], None] | None = None,
     phase_progress: PhaseProgress | None = None,
+    event_progress: Callable[[int, int], None] | None = None,
 ) -> int:
     """Write PCM incrementally and return its total sample count.
 
@@ -192,9 +193,11 @@ def write_pcm(
 
     refresh_signal_levels()
 
-    for event in events:
+    for index, event in enumerate(events):
         if cancelled():
             break
+        if event_progress is not None:
+            event_progress(index, total)
         if isinstance(event, (Pulse, PulseRun)):
             set_phase("pilot")
             count = event.count if isinstance(event, PulseRun) else 1

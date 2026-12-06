@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 
 ZX_CLOCK_HZ = 3_500_000
@@ -95,21 +95,39 @@ class SignalLevel:
 TapeEvent = Pulse | PulseRun | EncodedData | Pause | TapeStop | DirectRecording | GeneralizedData | SignalLevel
 
 
-def iter_tape_events(path: str | Path) -> Iterator[TapeEvent]:
+def iter_tape_events(
+    path: str | Path,
+    *,
+    on_block: Callable[[int | None, int, int], None] | None = None,
+) -> Iterator[TapeEvent]:
+    """Optionally report block ID, file offset and first event index.
+
+    TAP uses None as the ID. Metadata blocks may share an event index.
+    """
+    event_index = 0
+
+    def report(block_id: int | None, offset: int) -> None:
+        if on_block is not None:
+            on_block(block_id, offset, event_index)
+
     tape_path = Path(path)
     data = tape_path.read_bytes()
     if data.startswith(b"ZXTape!\x1a"):
-        yield from _iter_tzx(data)
+        stream = _iter_tzx(data, report)
     elif tape_path.suffix.casefold() == ".tap":
-        yield from _iter_tap(data)
+        stream = _iter_tap(data, report)
     else:
         raise TapeDecodeError(f"unsupported tape format: {tape_path.suffix}")
+    for event in stream:
+        event_index += 1
+        yield event
 
 
-def _iter_tap(data: bytes) -> Iterator[TapeEvent]:
+def _iter_tap(data: bytes, report: Callable[[int | None, int], None]) -> Iterator[TapeEvent]:
     position = 0
     blocks = 0
     while position < len(data):
+        report(None, position)
         length, position = _number(data, position, 2)
         block, position = _take(data, position, length)
         if not block:
@@ -120,12 +138,13 @@ def _iter_tap(data: bytes) -> Iterator[TapeEvent]:
         raise TapeDecodeError("TAP contains no blocks")
 
 
-def _iter_tzx(data: bytes) -> Iterator[TapeEvent]:
+def _iter_tzx(data: bytes, report: Callable[[int | None, int], None]) -> Iterator[TapeEvent]:
     if len(data) < 10:
         raise TapeDecodeError("truncated TZX header")
     position = 10
     while position < len(data):
         block_id = data[position]
+        report(block_id, position)
         position += 1
 
         if block_id == 0x10:

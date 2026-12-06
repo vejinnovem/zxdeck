@@ -69,3 +69,16 @@ or an unsupported TZX block is reported on the Home screen.
 Capture/recording is not implemented yet. It must use the configured capture
 device and remain isolated from TFT rendering and storage scans as described in
 `architecture.md`.
+
+## Playback diagnostics
+
+Each PLAY records the selected file, output device, sample rate, level, block
+IDs and file offsets in the service user's
+`~/.local/state/zxdeck/playback.log`. The previous session is retained as
+`playback.previous.log`. SCAN lines describe parsing; BLOCK and SIGNAL
+describe PCM generation, not physical receipt by the Spectrum. PROGRESS
+records generated tape position approximately once per second; ALSA buffering
+means it may be ahead of the actual analog output.
+
+Stop playback immediately after a Spectrum loading failure, then inspect the
+log before starting another tape. No audio samples are stored in the log.
