@@ -25,6 +25,7 @@ class DeckState:
     segment_index: int = 0
     segment_count: int = 0
     segment_starts: tuple[float, ...] = ()
+    tape_status: str | None = None
 
     def next_revision(self, **changes: object) -> "DeckState":
         return replace(self, revision=self.revision + 1, **changes)

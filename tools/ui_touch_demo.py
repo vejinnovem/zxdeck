@@ -205,6 +205,9 @@ def main() -> int:
             animation_step=progress_animation_step,
         )
         send_region(display, fresh.image, HOME_PROGRESS_RECT)
+        status_rect = (10, 238, 231, 266)
+        if rendered is None or fresh.image.crop(status_rect).tobytes() != rendered.image.crop(status_rect).tobytes():
+            send_region(display, fresh.image, status_rect)
         if rendered is None:
             rendered = fresh
         else:
@@ -212,6 +215,7 @@ def main() -> int:
                 fresh.image.crop(HOME_PROGRESS_RECT),
                 HOME_PROGRESS_RECT[:2],
             )
+            rendered.image.paste(fresh.image.crop(status_rect), status_rect[:2])
 
     def wait_for_release() -> None:
         while running and touch.pressed:
@@ -301,6 +305,7 @@ def main() -> int:
             duration_seconds=None,
             error=None if controller.files else "NO TAPE FILES",
             segment_label=None,
+            tape_status=None,
             segment_index=0,
             segment_count=0,
             segment_starts=(),
@@ -337,6 +342,7 @@ def main() -> int:
             if tape_path is None:
                 controller.state = controller.state.next_revision(transport=TransportState.STOPPED, error="TAPE PATH UNAVAILABLE")
             else:
+                controller.state = controller.state.next_revision(tape_status=None)
                 player.play(tape_path)
         elif action in {"stop", "rewind", "new", "record"} or controller.state.transport is not previous_transport and controller.state.transport is not TransportState.PLAYING:
             player.stop()
@@ -412,7 +418,7 @@ def main() -> int:
             playback_event = player.poll()
             if playback_event is not None:
                 if playback_event.kind in {"started", "progress"}:
-                    controller.state = controller.state.next_revision(transport=TransportState.PLAYING, position_seconds=playback_event.position_seconds if playback_event.position_seconds is not None else controller.state.position_seconds, duration_seconds=playback_event.duration_seconds if playback_event.duration_seconds is not None else controller.state.duration_seconds, error=None)
+                    controller.state = controller.state.next_revision(transport=TransportState.PLAYING, position_seconds=playback_event.position_seconds if playback_event.position_seconds is not None else controller.state.position_seconds, duration_seconds=playback_event.duration_seconds if playback_event.duration_seconds is not None else controller.state.duration_seconds, error=None, tape_status=playback_event.tape_status or controller.state.tape_status)
                     if playback_event.kind == "progress" and playback_event.phase is not None:
                         playback_phase = playback_event.phase
                         progress_animation_step += 1

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import multiprocessing
+import time
+from datetime import datetime, timezone
+from collections import defaultdict
 from pathlib import Path
 import queue
 import subprocess
@@ -11,7 +14,7 @@ from typing import Literal
 
 from zxdeck.audio.pcm import count_pcm_samples, write_pcm
 from zxdeck.tape import TapeStop, selected_event_index
-from zxdeck.tape.pulses import iter_tape_events
+from zxdeck.tape.pulses import DirectRecording, EncodedData, GeneralizedData, Pulse, PulseRun, SignalLevel, Pause, iter_tape_events
 
 
 TapePhase = Literal["pilot", "data", "pause"]
@@ -24,6 +27,7 @@ class PlaybackEvent:
     position_seconds: float | None = None
     duration_seconds: float | None = None
     phase: TapePhase | None = None
+    tape_status: str | None = None
 
 
 class AudioPlayer:
@@ -121,6 +125,20 @@ class AudioPlayer:
         self._level = None
 
 
+def _signal_description(event) -> str:
+    if isinstance(event, GeneralizedData):
+        # Log definitions only, not the potentially huge symbol stream.
+        pilot = sorted({(mode, pulses) for mode, pulses, _ in event.pilot})
+        return (f"generalized pilot_defs={pilot!r} data_defs={event.alphabet!r} "
+                f"pilot_entries={len(event.pilot)} symbols={event.symbol_count}")
+    if isinstance(event, EncodedData):
+        return (f"encoded bytes={len(event.data)} zero={event.zero_tstates} "
+                f"one={event.one_tstates} last_bits={event.used_bits_last_byte}")
+    if isinstance(event, DirectRecording):
+        return f"direct bytes={len(event.data)} sample_tstates={event.tstates_per_sample} last_bits={event.used_bits_last_byte}"
+    return repr(event)
+
+
 def _play_worker(
     path,
     device,
@@ -146,8 +164,39 @@ def _play_worker(
     )
     player = None
     duration_seconds = None
+    blocks = []
+    # Keep only the latest two sessions on disk, independent of journald retention.
+    log = None
     try:
-        tape_events = tuple(iter_tape_events(path))
+        log_path = Path.home() / ".local/state/zxdeck/playback.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        if log_path.exists():
+            log_path.replace(log_path.with_suffix(".previous.log"))
+        log = log_path.open("w", encoding="utf-8", buffering=1)
+    except OSError:
+        pass
+
+    def trace(message: str) -> None:
+        line = f"{datetime.now(timezone.utc).isoformat(timespec='milliseconds')} {message}"
+        # Never let a diagnostics storage failure interrupt audio playback.
+        if log is not None:
+            try:
+                log.write(line + "\n")
+            except OSError:
+                pass
+
+    def report_block(block_id, offset, event_index):
+        name = "TAP" if block_id is None else f"0x{block_id:02X}"
+        blocks.append((name, offset, event_index))
+        trace(f"SCAN block={len(blocks)} id={name} offset={offset} event={event_index}")
+
+    trace(f"PLAY file={path!r} device={device!r} rate={sample_rate} level={output_level.value} start_event={start_event_index}")
+    try:
+        tape_events = tuple(iter_tape_events(path, on_block=report_block))
+        trace("SCAN COMPLETE ids=" + ",".join(sorted({block[0] for block in blocks})))
+        tape_format = "TAP" if blocks and blocks[0][0] == "TAP" else "TZX"
+        has_generalized = any(block[0] == "0x19" for block in blocks)
+        tape_status = tape_format + (" HAS 0x19" if has_generalized else "")
         start_event_index = min(
             len(tape_events),
             max(0, int(start_event_index)),
@@ -183,15 +232,44 @@ def _play_worker(
         events.put(
             PlaybackEvent(
                 "started",
+                tape_status=tape_status,
                 position_seconds=base_samples / sample_rate,
                 duration_seconds=duration_seconds,
             )
         )
 
+        starts = defaultdict(list)
+        for block_number, (name, offset, event_index) in enumerate(blocks, 1):
+            starts[event_index].append((block_number, name, offset))
+        active_block = None
+        last_report = 0.0
+
+        def report_event(index: int, samples: int) -> None:
+            nonlocal active_block, tape_status
+            absolute_index = start_event_index + index
+            boundary = starts.get(absolute_index)
+            if boundary:
+                # The last block at a shared event index owns the next event.
+                active_block = boundary[-1]
+                number, name, offset = active_block
+                tape_status = f"{tape_format} {name} #{number}" if tape_format == "TZX" else f"TAP BLOCK #{number}"
+                if has_generalized and name != "0x19":
+                    tape_status += " [19]"
+                trace(f"BLOCK number={number} id={name} offset={offset} event={absolute_index} generated_s={(base_samples + samples)/sample_rate:.3f}")
+            event = playback_events[index]
+            if isinstance(event, (GeneralizedData, EncodedData, DirectRecording, PulseRun, SignalLevel, Pause)):
+                trace(f"SIGNAL event={absolute_index} {_signal_description(event)}")
+
         def report_phase_progress(samples: int, phase: str) -> None:
+            nonlocal last_report
+            now = time.monotonic()
+            if now - last_report >= 1.0:
+                last_report = now
+                trace(f"PROGRESS block={active_block!r} phase={phase} generated_s={(base_samples + samples)/sample_rate:.3f} level={output_level.value}")
             events.put(
                 PlaybackEvent(
                     "progress",
+                    tape_status=tape_status,
                     position_seconds=min(
                         duration_seconds,
                         (base_samples + samples) / sample_rate,
@@ -209,6 +287,7 @@ def _play_worker(
             chunk_size=8_192,
             level_percent=lambda: output_level.value,
             phase_progress=report_phase_progress,
+            event_progress=report_event,
         )
         absolute_position = min(
             duration_seconds,
@@ -216,6 +295,7 @@ def _play_worker(
         )
         player.stdin.close()
         return_code = player.wait()
+        trace(f"END generated_s={absolute_position:.3f} cancelled={cancelled.is_set()} alsa_exit={return_code}")
         if cancelled.is_set():
             events.put(
                 PlaybackEvent(
@@ -244,10 +324,17 @@ def _play_worker(
                 )
             )
     except BrokenPipeError:
+        trace("ERROR audio device unavailable")
         events.put(PlaybackEvent("error", "AUDIO DEVICE UNAVAILABLE"))
     except Exception as exc:
+        trace(f"ERROR {exc!r}")
         events.put(PlaybackEvent("error", str(exc)))
     finally:
+        if log is not None:
+            try:
+                log.close()
+            except OSError:
+                pass
         if player is not None and player.poll() is None:
             player.terminate()
             try:

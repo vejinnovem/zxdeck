@@ -130,6 +130,12 @@ class TouchRenderer:
         if state.error:
             draw.rectangle((10, 238, 230, 265), outline=RED)
             self._center_text(draw, state.error[:28], 247, size=8, fill=RED)
+        elif state.tape_name:
+            suffix = Path(state.tape_name).suffix.upper().lstrip(".")
+            status = state.tape_status or suffix
+            if status:
+                draw.rectangle((10, 238, 230, 265), outline=DIM)
+                self._center_text(draw, status[:28], 247, size=8, fill=CYAN)
 
         nav = (
             ("files", "FILES", 0, CYAN),

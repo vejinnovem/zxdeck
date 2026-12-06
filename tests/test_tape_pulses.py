@@ -132,6 +132,21 @@ class TapePulseTests(unittest.TestCase):
         self.assertEqual(3, write_pcm(events, output, sample_rate=ZX_CLOCK_HZ))
         self.assertEqual(bytes([224, 32, 224]), output.getvalue())
 
+    def test_diagnostics_reports_block_offsets_without_changing_events(self) -> None:
+        image = b"ZXTape!\x1a\x01\x14\x30\x01A\x12\x64\x00\x02\x00\x20\x0a\x00"
+        reports = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trace.tzx"
+            path.write_bytes(image)
+            events = list(iter_tape_events(path, on_block=lambda *args: reports.append(args)))
+            self.assertEqual(list(iter_tape_events(path)), events)
+        self.assertEqual([(0x30, 10, 0), (0x12, 13, 0), (0x20, 18, 1)], reports)
+        output = BytesIO()
+        positions = []
+        write_pcm(events, output, sample_rate=ZX_CLOCK_HZ,
+                  event_progress=lambda *args: positions.append(args))
+        self.assertEqual([(0, 0), (1, 200)], positions)
+
     def test_zero_data_pause_means_no_pause_but_zero_pause_block_stops(self) -> None:
         standard = b"\x10\x00\x00\x01\x00\xff"
         with tempfile.TemporaryDirectory() as directory:
