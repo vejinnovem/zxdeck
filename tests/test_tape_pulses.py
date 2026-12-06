@@ -5,9 +5,13 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from zxdeck.audio.pcm import write_pcm
+from zxdeck.audio.pcm import count_pcm_samples, write_pcm
+from zxdeck.tape import inspect_tape_timeline
 from zxdeck.tape.pulses import (
     DirectRecording,
+    GeneralizedData,
+    SignalLevel,
+    ZX_CLOCK_HZ,
     EncodedData,
     Pause,
     Pulse,
@@ -74,13 +78,59 @@ class TapePulseTests(unittest.TestCase):
         self.assertEqual(DirectRecording(79, b"\x80", 2), events[5])
         self.assertEqual(Pause(10), events[6])
 
-    def test_generalized_tzx_fails_explicitly(self) -> None:
+    def test_truncated_generalized_tzx_fails_explicitly(self) -> None:
         image = b"ZXTape!\x1a\x01\x14\x19\x00\x00\x00\x00"
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "generalized.tzx"
             path.write_bytes(image)
             with self.assertRaisesRegex(TapeDecodeError, "0x19"):
                 list(iter_tape_events(path))
+
+    def test_generalized_symbols_and_pcm(self) -> None:
+        import struct
+        # Pilot: two repetitions of a forced-low, two-pulse symbol.
+        # Data: three symbols from a non-power-of-two alphabet (MSB first).
+        body = (
+            struct.pack("<HIBBIBB", 1, 1, 2, 1, 3, 2, 3)
+            + struct.pack("<BHH", 2, 2, 1)
+            + struct.pack("<BH", 0, 2)
+            + struct.pack("<BHH", 0, 1, 0)
+            + struct.pack("<BHH", 1, 2, 0)
+            + struct.pack("<BHH", 3, 3, 0)
+            + b"\x18"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "generalized.tzx"
+            path.write_bytes(b"ZXTape!\x1a\x01\x14\x19" + struct.pack("<I", len(body)) + body)
+            events = list(iter_tape_events(path))
+            timeline = inspect_tape_timeline(path)
+        self.assertIsInstance(events[0], GeneralizedData)
+        self.assertEqual([0, 1, 2], list(events[0].data_symbols()))
+        self.assertEqual(12, events[0].duration_tstates())
+        self.assertAlmostEqual(0.001 + 12 / ZX_CLOCK_HZ, timeline.duration_seconds)
+        self.assertEqual("GENERALIZED BLOCK 1", timeline.segments[0].label)
+        output = BytesIO()
+        count = write_pcm(events, output, sample_rate=ZX_CLOCK_HZ)
+        expected = bytes([32, 32, 224, 32, 32, 224, 32, 32, 32, 224, 224, 224])
+        # Flag 1 keeps the previous emitted level (low after symbol 0).
+        self.assertEqual(expected, output.getvalue()[:12])
+        self.assertEqual(3512, count)
+        self.assertEqual(count, count_pcm_samples(events, sample_rate=ZX_CLOCK_HZ))
+
+    def test_generalized_single_symbol_and_signal_level(self) -> None:
+        import struct
+        body = struct.pack("<HIBBIBB", 0, 0, 0, 0, 3, 1, 1) + struct.pack("<BH", 0, 1)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "single.tzx"
+            path.write_bytes(
+                b"ZXTape!\x1a\x01\x14\x2b\x01\x00\x00\x00\x01\x19"
+                + struct.pack("<I", len(body)) + body
+            )
+            events = list(iter_tape_events(path))
+        self.assertEqual(SignalLevel(True), events[0])
+        output = BytesIO()
+        self.assertEqual(3, write_pcm(events, output, sample_rate=ZX_CLOCK_HZ))
+        self.assertEqual(bytes([224, 32, 224]), output.getvalue())
 
     def test_zero_data_pause_means_no_pause_but_zero_pause_block_stops(self) -> None:
         standard = b"\x10\x00\x00\x01\x00\xff"
