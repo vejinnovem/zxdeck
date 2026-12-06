@@ -4,7 +4,7 @@ from io import BytesIO
 import unittest
 
 from zxdeck.audio.pcm import count_pcm_samples, write_pcm
-from zxdeck.tape.pulses import DirectRecording, EncodedData, Pause, Pulse, PulseRun, ZX_CLOCK_HZ
+from zxdeck.tape.pulses import DirectRecording, EncodedData, GeneralizedData, Pause, Pulse, PulseRun, SignalLevel, ZX_CLOCK_HZ
 
 
 class PcmTests(unittest.TestCase):
@@ -46,6 +46,31 @@ class PcmTests(unittest.TestCase):
         write_pcm((events[0], *events[2:]), reference, sample_rate=1000)
         self.assertEqual(reference.getvalue(), output.getvalue())
         self.assertEqual(2, count_pcm_samples(events, sample_rate=1000))
+
+    def test_generalized_polarity_after_pause(self) -> None:
+        for pause_ms, prior_level in ((3, 32), (1, 224)):
+            for mode in range(4):
+                for pilot in (False, True):
+                    with self.subTest(pause=pause_ms, mode=mode, pilot=pilot):
+                        symbol = (mode, (3500, 3500))
+                        generalized = (
+                            GeneralizedData(((mode, symbol[1], 1),), (), b"", 0)
+                            if pilot else GeneralizedData((), (symbol,), b"", 1)
+                        )
+                        events = (Pulse(3500), Pause(pause_ms), generalized)
+                        output = BytesIO()
+                        count = write_pcm(events, output, sample_rate=1000)
+                        first = (256 - prior_level, prior_level, 32, 224)[mode]
+                        self.assertEqual(bytes([prior_level, first, 256 - first]),
+                                         output.getvalue()[-3:])
+                        self.assertEqual(count_pcm_samples(events, sample_rate=1000), count)
+
+    def test_generalized_after_pause_respects_explicit_signal_level(self) -> None:
+        output = BytesIO()
+        events = (Pulse(3500), Pause(3), SignalLevel(False),
+                  GeneralizedData((), ((0, (3500,)),), b"", 1))
+        write_pcm(events, output, sample_rate=1000)
+        self.assertEqual(bytes([32, 224, 32, 32, 32]), output.getvalue())
 
     def test_output_level_scales_signal_around_u8_silence(self) -> None:
         full = BytesIO()
