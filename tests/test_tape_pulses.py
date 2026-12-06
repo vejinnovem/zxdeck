@@ -167,7 +167,7 @@ class TapePulseTests(unittest.TestCase):
         self.assertEqual(110, count)
         self.assertEqual(bytes((32,)) * 50, output.getvalue()[:50])
         self.assertEqual(bytes((224,)) * 50, output.getvalue()[50:100])
-        self.assertEqual(bytes((128,)) * 10, output.getvalue()[100:])
+        self.assertEqual(bytes((32,)) * 10, output.getvalue()[100:])
 
     def test_phase_progress_reports_exact_boundary_before_new_phase_chunk_fills(self) -> None:
         output = BytesIO()
