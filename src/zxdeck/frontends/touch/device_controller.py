@@ -169,6 +169,7 @@ class DeviceTouchUIController(BaseTouchUIController):
         self.active_save_path = path
         self.state = self.state.next_revision(
             tape_name=name,
+            tape_status=None,
             transport=TransportState.STOPPED,
             position_seconds=0.0,
             duration_seconds=None,

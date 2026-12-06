@@ -27,6 +27,7 @@ class PlaybackEvent:
     position_seconds: float | None = None
     duration_seconds: float | None = None
     phase: TapePhase | None = None
+    tape_status: str | None = None
 
 
 class AudioPlayer:
@@ -193,6 +194,9 @@ def _play_worker(
     try:
         tape_events = tuple(iter_tape_events(path, on_block=report_block))
         trace("SCAN COMPLETE ids=" + ",".join(sorted({block[0] for block in blocks})))
+        tape_format = "TAP" if blocks and blocks[0][0] == "TAP" else "TZX"
+        has_generalized = any(block[0] == "0x19" for block in blocks)
+        tape_status = tape_format + (" HAS 0x19" if has_generalized else "")
         start_event_index = min(
             len(tape_events),
             max(0, int(start_event_index)),
@@ -228,6 +232,7 @@ def _play_worker(
         events.put(
             PlaybackEvent(
                 "started",
+                tape_status=tape_status,
                 position_seconds=base_samples / sample_rate,
                 duration_seconds=duration_seconds,
             )
@@ -240,13 +245,16 @@ def _play_worker(
         last_report = 0.0
 
         def report_event(index: int, samples: int) -> None:
-            nonlocal active_block
+            nonlocal active_block, tape_status
             absolute_index = start_event_index + index
             boundary = starts.get(absolute_index)
             if boundary:
                 # The last block at a shared event index owns the next event.
                 active_block = boundary[-1]
                 number, name, offset = active_block
+                tape_status = f"{tape_format} {name} #{number}" if tape_format == "TZX" else f"TAP BLOCK #{number}"
+                if has_generalized and name != "0x19":
+                    tape_status += " [19]"
                 trace(f"BLOCK number={number} id={name} offset={offset} event={absolute_index} generated_s={(base_samples + samples)/sample_rate:.3f}")
             event = playback_events[index]
             if isinstance(event, (GeneralizedData, EncodedData, DirectRecording, PulseRun, SignalLevel, Pause)):
@@ -261,6 +269,7 @@ def _play_worker(
             events.put(
                 PlaybackEvent(
                     "progress",
+                    tape_status=tape_status,
                     position_seconds=min(
                         duration_seconds,
                         (base_samples + samples) / sample_rate,

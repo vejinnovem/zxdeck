@@ -165,7 +165,7 @@ class TouchUIController:
         elif action == "save":
             name = self.editor.text.strip() or "UNTITLED"
             if "." not in Path(name).name: name += ".TZX"
-            self.state = self.state.next_revision(tape_name=name, transport=TransportState.STOPPED, position_seconds=0.0, duration_seconds=None)
+            self.state = self.state.next_revision(tape_name=name, transport=TransportState.STOPPED, position_seconds=0.0, duration_seconds=None, tape_status=None, error=None)
             self.screen = Screen.HOME
         elif action.startswith("key:"): self.editor.press(action.split(":", 1)[1])
 
@@ -244,7 +244,7 @@ class TouchUIController:
         files = self.filtered_files
         if not 0 <= index < len(files): return
         self.selected_file = index; self._ensure_selection_visible()
-        self.state = self.state.next_revision(tape_name=files[index], transport=TransportState.STOPPED, position_seconds=0.0, duration_seconds=None)
+        self.state = self.state.next_revision(tape_name=files[index], transport=TransportState.STOPPED, position_seconds=0.0, duration_seconds=None, tape_status=None, error=None)
         self.screen = Screen.HOME
 
     @staticmethod

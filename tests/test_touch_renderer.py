@@ -13,6 +13,20 @@ from zxdeck.frontends.touch.renderer import marquee_offset
 
 @unittest.skipIf(ImageChops is None, "Pillow is not installed")
 class TouchRendererTests(unittest.TestCase):
+    def test_tape_status_and_error_priority(self) -> None:
+        from zxdeck.core.state import DeckState
+        from unittest.mock import patch
+        renderer = TouchRenderer()
+        state = DeckState(tape_name="GAME.TZX", tape_status="TZX 0x19 #3")
+        with patch.object(renderer, "_center_text", wraps=renderer._center_text) as draw:
+            renderer.render_home(state)
+            self.assertIn("TZX 0x19 #3", [call.args[1] for call in draw.call_args_list])
+            draw.reset_mock()
+            renderer.render_home(state.next_revision(error="READ ERROR"))
+            texts = [call.args[1] for call in draw.call_args_list]
+            self.assertIn("READ ERROR", texts)
+            self.assertNotIn("TZX 0x19 #3", texts)
+
     def test_settings_scroll_has_large_targets_and_reveals_power(self) -> None:
         renderer = TouchRenderer()
         first_page = renderer.render_settings(ip_address="192.168.1.84")
